@@ -1,0 +1,220 @@
+<div style="max-width:520px;margin:0 auto;padding:1.5rem 0;">
+
+<h2 class="sr-only">Cold check session timer — rolls each minute with 2-in-180 probability for a Constitution check</h2>
+
+<div style="background:var(--color-background-primary);border:0.5px solid var(--color-border-tertiary);border-radius:var(--border-radius-lg);padding:1.5rem;margin-bottom:1rem;">
+
+  <div style="text-align:center;margin-bottom:1.5rem;">
+    <div id="timer" style="font-size:48px;font-weight:500;letter-spacing:2px;color:var(--color-text-primary);font-family:var(--font-mono);">3:00:00</div>
+    <div id="status" style="font-size:13px;color:var(--color-text-secondary);margin-top:4px;">Ready to begin</div>
+  </div>
+
+  <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:1.5rem;">
+    <div style="background:var(--color-background-secondary);border-radius:var(--border-radius-md);padding:0.75rem;text-align:center;">
+      <div style="font-size:11px;color:var(--color-text-secondary);margin-bottom:4px;">Checks fired</div>
+      <div id="stat-fired" style="font-size:22px;font-weight:500;">0</div>
+    </div>
+    <div style="background:var(--color-background-secondary);border-radius:var(--border-radius-md);padding:0.75rem;text-align:center;">
+      <div style="font-size:11px;color:var(--color-text-secondary);margin-bottom:4px;">Last DC</div>
+      <div id="stat-dc" style="font-size:22px;font-weight:500;">—</div>
+    </div>
+    <div style="background:var(--color-background-secondary);border-radius:var(--border-radius-md);padding:0.75rem;text-align:center;">
+      <div style="font-size:11px;color:var(--color-text-secondary);margin-bottom:4px;">Minutes left</div>
+      <div id="stat-left" style="font-size:22px;font-weight:500;">180</div>
+    </div>
+  </div>
+
+  <div style="display:flex;gap:8px;">
+    <button id="btn-start" onclick="startSession()" style="flex:1;padding:10px;font-size:14px;">Begin Session</button>
+    <button id="btn-reset" onclick="resetSession()" style="padding:10px 16px;font-size:14px;" disabled>Reset</button>
+  </div>
+</div>
+
+<div id="alert-box" style="display:none;background:var(--color-background-danger);border:1px solid var(--color-border-danger);border-radius:var(--border-radius-lg);padding:1.25rem;margin-bottom:1rem;text-align:center;">
+  <div style="font-size:13px;font-weight:500;color:var(--color-text-danger);margin-bottom:6px;">COLD CHECK</div>
+  <div id="alert-dc" style="font-size:36px;font-weight:500;color:var(--color-text-danger);">DC 20</div>
+  <div id="alert-flavor" style="font-size:13px;color:var(--color-text-danger);margin-top:6px;margin-bottom:12px;"></div>
+  <button onclick="dismissAlert()" style="font-size:13px;padding:6px 20px;">Dismiss</button>
+</div>
+
+<div id="log" style="font-size:12px;color:var(--color-text-secondary);font-family:var(--font-mono);max-height:160px;overflow-y:auto;border:0.5px solid var(--color-border-tertiary);border-radius:var(--border-radius-md);padding:0.75rem;">
+  Waiting to begin…
+</div>
+</div>
+
+<script>
+const FLAVORS = [
+  "The cold seeps through stone and marrow.",
+  "A chill that has nothing to do with the air.",
+  "Your breath mists. The darkness leans in.",
+  "Ice crystals form at the edges of your vision.",
+  "The temperature plummets without warning.",
+  "A bone-deep cold settles over the party.",
+  "Something ancient stirs in the frozen dark.",
+  "The warmth drains from your limbs.",
+];
+
+const WORKER_SRC = `
+  const SESSION_MINUTES = 180;
+  const P_PER_MINUTE = 2 / 180;
+  let minutesElapsed = 0;
+  let secondsInMinute = 0;
+  let tid = null;
+
+  function randInt(a,b){ return Math.floor(Math.random()*(b-a+1))+a; }
+
+  self.onmessage = function(e){
+    if(e.data === 'start'){
+      tid = setInterval(()=>{
+        secondsInMinute++;
+        const totalSecs = minutesElapsed * 60 + secondsInMinute;
+        const remaining = SESSION_MINUTES * 60 - totalSecs;
+        postMessage({type:'tick', remaining, minutesElapsed, minutesLeft: SESSION_MINUTES - minutesElapsed});
+
+        if(secondsInMinute >= 60){
+          secondsInMinute = 0;
+          minutesElapsed++;
+          if(minutesElapsed >= SESSION_MINUTES){
+            clearInterval(tid);
+            postMessage({type:'ended'});
+            return;
+          }
+          if(Math.random() < P_PER_MINUTE){
+            const dc = randInt(16,27);
+            postMessage({type:'check', dc, minute: minutesElapsed});
+          }
+        }
+      }, 1000);
+    } else if(e.data === 'stop'){
+      clearInterval(tid);
+    }
+  };
+`;
+
+let worker = null;
+let fired = 0;
+
+function playAlarm(){
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const play = (freq, start, dur) => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.connect(g); g.connect(ctx.destination);
+      o.frequency.value = freq;
+      o.type = 'square';
+      g.gain.setValueAtTime(0.3, ctx.currentTime + start);
+      g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + start + dur);
+      o.start(ctx.currentTime + start);
+      o.stop(ctx.currentTime + start + dur);
+    };
+    play(880, 0, 0.15);
+    play(880, 0.2, 0.15);
+    play(880, 0.4, 0.15);
+    play(1100, 0.65, 0.4);
+  } catch(e){}
+}
+
+function flashTitle(dc){
+  let count = 0;
+  const orig = document.title;
+  const iv = setInterval(()=>{
+    document.title = count % 2 === 0 ? `*** COLD CHECK DC ${dc} ***` : orig;
+    count++;
+    if(count > 20){ clearInterval(iv); document.title = orig; }
+  }, 500);
+}
+
+function addLog(msg){
+  const el = document.getElementById('log');
+  const t = new Date();
+  const ts = `${String(t.getHours()).padStart(2,'0')}:${String(t.getMinutes()).padStart(2,'0')}:${String(t.getSeconds()).padStart(2,'0')}`;
+  el.innerHTML += `\n[${ts}] ${msg}`;
+  el.scrollTop = el.scrollHeight;
+}
+
+function formatTime(secs){
+  const h = Math.floor(secs/3600);
+  const m = Math.floor((secs%3600)/60);
+  const s = secs%60;
+  return `${h}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+}
+
+function startSession(){
+  document.getElementById('btn-start').disabled = true;
+  document.getElementById('btn-reset').disabled = false;
+  document.getElementById('log').innerHTML = 'Session started. Rolling each minute at p=2/180…';
+  document.getElementById('status').textContent = 'Session active';
+  fired = 0;
+  document.getElementById('stat-fired').textContent = '0';
+  document.getElementById('stat-dc').textContent = '—';
+  document.getElementById('stat-left').textContent = '180';
+
+  if(window.Notification && Notification.permission === 'default'){
+    Notification.requestPermission();
+  }
+
+  const blob = new Blob([WORKER_SRC], {type:'application/javascript'});
+  worker = new Worker(URL.createObjectURL(blob));
+
+  worker.onmessage = (e) => {
+    const d = e.data;
+    if(d.type === 'tick'){
+      document.getElementById('timer').textContent = formatTime(d.remaining);
+      document.getElementById('stat-left').textContent = d.minutesLeft;
+    } else if(d.type === 'check'){
+      fireCheck(d.dc, d.minute);
+    } else if(d.type === 'ended'){
+      document.getElementById('status').textContent = 'Session ended';
+      document.getElementById('timer').textContent = '0:00:00';
+      document.getElementById('stat-left').textContent = '0';
+      addLog(`Session complete. Total checks: ${fired}.`);
+    }
+  };
+
+  worker.postMessage('start');
+}
+
+function fireCheck(dc, minute){
+  fired++;
+  const flavor = FLAVORS[Math.floor(Math.random() * FLAVORS.length)];
+
+  document.getElementById('stat-fired').textContent = fired;
+  document.getElementById('stat-dc').textContent = dc;
+  document.getElementById('alert-dc').textContent = `DC ${dc}`;
+  document.getElementById('alert-flavor').textContent = flavor;
+  document.getElementById('alert-box').style.display = 'block';
+
+  playAlarm();
+  flashTitle(dc);
+
+  if(window.Notification && Notification.permission === 'granted'){
+    const n = new Notification(`Cold Check — DC ${dc}`, {
+      body: flavor,
+      requireInteraction: true,
+      tag: 'coldcheck',
+    });
+    n.onclick = () => { window.focus(); n.close(); };
+  }
+
+  addLog(`COLD CHECK — DC ${dc} (minute ${minute}). ${flavor}`);
+}
+
+function dismissAlert(){
+  document.getElementById('alert-box').style.display = 'none';
+}
+
+function resetSession(){
+  if(worker){ worker.postMessage('stop'); worker.terminate(); worker = null; }
+  document.getElementById('timer').textContent = '3:00:00';
+  document.getElementById('status').textContent = 'Ready to begin';
+  document.getElementById('stat-fired').textContent = '0';
+  document.getElementById('stat-dc').textContent = '—';
+  document.getElementById('stat-left').textContent = '180';
+  document.getElementById('alert-box').style.display = 'none';
+  document.getElementById('log').innerHTML = 'Reset. Ready to begin.';
+  document.getElementById('btn-start').disabled = false;
+  document.getElementById('btn-reset').disabled = true;
+  fired = 0;
+}
+</script>
